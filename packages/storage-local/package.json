@@ -1,0 +1,39 @@
+{
+  "name": "@next-content-cms/storage-local",
+  "version": "0.4.45",
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@next-content-cms/core": "workspace:*"
+  },
+  "license": "MIT",
+  "description": "Persistent filesystem media storage adapter for Next Content CMS.",
+  "keywords": [
+    "cms",
+    "nextjs",
+    "react",
+    "typescript",
+    "headless-cms"
+  ],
+  "engines": {
+    "node": ">=22.23.4"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts"
+}

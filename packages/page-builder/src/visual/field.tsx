@@ -1,0 +1,31 @@
+'use client';
+import {useEffect,useRef,useState} from 'react';import {createPortal} from 'react-dom';
+import type {BuilderFieldProps} from '../editor.js';
+import {Editor} from './admin/Editor.js';import {parseDocument,createNode} from './document.js';import type {BuilderDocument} from './document.js';import type {LoadedPage,PageRecord,VisualTransport} from './transport.js';
+import {normalizeVisualDocument} from './normalize.js';
+export default function VisualBuilderField({value,id,disabled,context,onChange}:BuilderFieldProps){
+ const [open,setOpen]=useState(false),[initial,setInitial]=useState<LoadedPage>(),[generation,setGeneration]=useState(0),[error,setError]=useState('');
+ const trigger=useRef<HTMLButtonElement>(null),dialog=useRef<HTMLDivElement>(null),current=useRef<Record<string,unknown>>({}),active=useRef(false);
+ const fieldName=context?.fieldName??'layout';
+ const layout=(data:unknown):BuilderDocument=>normalizeVisualDocument(data);
+ const convert=(data:Record<string,unknown>):PageRecord=>{const document=layout(data[fieldName]??value);const access=(document as BuilderDocument&{access?:{audience:'all'|'adGroups';adGroups:string[]}}).access;return {id:String(data.id??'new'),title:String(data.title??''),updatedAt:String(data.updatedAt??new Date().toISOString()),_revision:Number(data._revision??0),_status:String(data._status??'draft'),builderDocument:document,...(access?{access:{audience:access.audience,adGroups:access.adGroups.map(groupId=>({groupId}))}}:{})};};
+ async function request(path:string,init:RequestInit={}):Promise<any>{const response=await fetch(`${context!.api}${path}`,{credentials:'same-origin',...init,headers:{'Content-Type':'application/json',...init.headers}});const body=await response.json();if(!response.ok)throw Error(body.error?.message??'Request failed');return body;}
+ const transport:VisualTransport={storageKey:'next-content-cms.components.v1:'+context?.api+':'+context?.userId,mayPublish:context?.mayPublish===true,settingsDirty:context?.settingsDirty===true,
+  async load(){const page=convert(current.current);let revisions:LoadedPage['revisions']=[];if(page.id!=='new'){const data=await request(`/${context!.collection}/${page.id}/versions`);revisions=data.docs.filter((version:Record<string,unknown>)=>Number(version._revision)<page._revision).map((version:Record<string,unknown>)=>({id:Number(version._revision),updatedAt:String(version.updatedAt),status:String(version._status)}));}return {page,published:page._status==='published',publishedLegacy:false,revisions};},
+  async mutate(input){if(active.current)throw Error('A save is already running');active.current=true;try{
+   let data=current.current;const id=String(data.id??'new');const headers=data._revision?{'If-Match':String(data._revision)}:{};
+   if(input.action==='restore')data=await request(`/${context!.collection}/${id}/restore`,{method:'POST',body:JSON.stringify({revision:input.versionId,expectedRevision:data._revision})});
+   else{
+    if(input.action!=='unpublish')data=await request(`/${context!.collection}${id==='new'?'':`/${id}`}`,{method:id==='new'?'POST':'PATCH',headers,body:JSON.stringify({...context!.additionalData,title:input.title,[fieldName]:{...input.document as object,access:input.access??{audience:'all',adGroups:[]}}})});
+    if(input.action==='publish'||input.action==='unpublish')data=await request(`/${context!.collection}/${data.id}/publish`,{method:'POST',headers:{'If-Match':String(data._revision)},body:JSON.stringify({published:input.action==='publish'})});
+   }
+   current.current=data;if(id==='new'&&context?.directBuilder)window.history.replaceState(window.history.state,'',`${context.admin}/collections/${context.collection}/${data.id}`);context!.onDocumentChange(data);return convert(data);
+  }finally{active.current=false;}},
+  async upload(file){const response=await fetch(`${context!.api}/_system/media?filename=${encodeURIComponent(file.name)}`,{method:'POST',body:file,credentials:'same-origin'});const result=await response.json();if(!response.ok)throw Error(result.error?.message??'Upload failed');return {doc:{url:`${context!.api}/_system/media/${result.id}`}};},
+ };
+ async function launch(){if(!context)return;current.current={...context.document,...(context.documentId?{id:context.documentId}:{})};setError('');try{setInitial(await transport.load());setOpen(true);}catch(cause){setError(cause instanceof Error?cause.message:'Editor unavailable');}}
+ function close(){context?.onBeforeClose?.();if(context)window.location.assign(`${context.admin}/collections/${context.collection}`);else setOpen(false);}
+ useEffect(()=>{if(context?.directBuilder||context?.documentId)void launch();},[context?.documentId,context?.directBuilder]);
+ useEffect(()=>{if(!open)return;const previous=document.body.style.overflow;document.body.style.overflow='hidden';dialog.current?.querySelector<HTMLElement>('a,button,input')?.focus();return()=>{document.body.style.overflow=previous;};},[open]);
+ return <>{(!context?.directBuilder||error)&&<button type="button" aria-label="Open Page Builder" id={id} ref={trigger} disabled={disabled||!context||!String(context.document.title??'').trim()} onClick={()=>void launch()}>Open Page Builder</button>}{context?.directBuilder&&!open&&!error&&<p role="status">Opening Page Builder…</p>}{error&&<p role="alert">{error}</p>}{open&&initial&&createPortal(<div style={{position:"fixed",inset:0,zIndex:2147483000}} ref={dialog} role="dialog" aria-modal="true" aria-label="Page builder" onKeyDown={event=>{if(event.key!=='Tab')return;const controls=[...dialog.current!.querySelectorAll<HTMLElement>('button:not(:disabled),a[href],input:not(:disabled),select:not(:disabled),textarea:not(:disabled),[tabindex="0"]')].filter(element=>element.getClientRects().length);const first=controls[0],last=controls.at(-1);if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}}}><Editor settings={context?.settings} key={generation} initial={initial} admin={`${context!.admin}/collections/${context!.collection}`} transport={transport} onClose={close} onRestore={()=>{void transport.load().then(data=>{setInitial(data);setGeneration(value=>value+1);});}}/></div>,document.body)}</>;
+}

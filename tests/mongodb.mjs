@@ -1,0 +1,50 @@
+import assert from 'node:assert/strict';
+import { MongoMemoryServer } from 'mongodb-memory-server-core';
+import {mongodbAdapter} from '../packages/db-mongodb/dist/index.js';
+import {createRequire} from 'node:module';
+const {MongoClient}=createRequire(new URL('../packages/db-mongodb/package.json',import.meta.url))('mongodb');
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+import {createFirstUser} from '../packages/cli/src/first-user.mjs';
+import {verify} from '../packages/cli/node_modules/@node-rs/argon2/index.js';
+import {loginWithLocalPassword,logoutLocalSession,resolveLocalSession,sessionTokenHash} from '../packages/core/dist/auth.js';
+const server=await MongoMemoryServer.create({binary:{version:'8.0.17'},instance:{launchTimeout:30000}});
+const db=mongodbAdapter({uri:server.getUri(),databaseName:'ncc_phase1'});
+let closes=0;const original=MongoClient.prototype.close;
+MongoClient.prototype.close=async function(...args){closes++;return original.apply(this,args);};
+try {
+ const reloaded=await import(`../packages/db-mongodb/dist/index.js?reload=${Date.now()}`);
+ assert.equal(reloaded.mongodbAdapter({uri:server.getUri(),databaseName:'ncc_phase1'}),db,'module reload reuses the same lazy pool');
+ await Promise.all(Array.from({length:12},()=>db.connect()));await db.ping();
+ await Promise.all([db.close(),db.close()]);assert.equal(closes,1,'concurrent close shares one cleanup');
+ await db.ping();await db.close();assert.equal(closes,2,'adapter reconnects after close');
+ const cli=await promisify(execFile)(process.execPath,['packages/cli/src/index.mjs','db:check'],{env:{...process.env,MONGODB_URI:server.getUri(),MONGODB_DATABASE:'ncc_cli'}});
+ assert.ok(cli.stdout.includes('MongoDB connection verified'));
+ const broken=mongodbAdapter({uri:'mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=30',databaseName:'cms'});
+ await assert.rejects(broken.ping(),e=>!e.message.includes('127.0.0.1'));await broken.close();
+ const user={email:'Admin@Example.test',password:'a-private-bootstrap-password'};
+ const databaseCredentials={uri:server.getUri(),databaseName:'bootstrap'};
+ const results=await Promise.all(Array.from({length:6},()=>createFirstUser('.',user,databaseCredentials)));
+ assert.equal(results.filter(r=>r.created).length,1,'only one concurrent bootstrap wins');
+ const inspect=new MongoClient(server.getUri());await inspect.connect();
+ try {
+  const users=inspect.db('bootstrap').collection('_next-content-cms_users');assert.equal(await users.countDocuments(),1);
+  const stored=await users.findOne({_id:'root'});assert.equal(stored.email,'admin@example.test');assert.equal(stored.role,'root');
+  assert.ok(stored.passwordHash.startsWith('$argon2id$v=19$'));assert.ok(await verify(stored.passwordHash,user.password));assert.ok(!await verify(stored.passwordHash,'a-different-password'));
+  assert.ok(!JSON.stringify(stored).includes(user.password));
+  assert.equal((await createFirstUser('.',{email:'changed@example.test',password:'replacement-password'},databaseCredentials)).created,false);
+  assert.equal((await users.findOne({_id:'root'})).email,'admin@example.test');
+  const authDatabase=mongodbAdapter({...databaseCredentials,reuse:false});
+  await assert.rejects(loginWithLocalPassword(authDatabase,{email:user.email,password:'wrong-password',clientAddress:'192.0.2.12'}),error=>error.code==='AUTH_INVALID_CREDENTIALS');
+  const login=await loginWithLocalPassword(authDatabase,{email:user.email,password:user.password,clientAddress:'192.0.2.12'});
+  assert.equal((await resolveLocalSession(authDatabase,login.sessionToken))?.id,'root');
+  assert.equal(await inspect.db('bootstrap').collection('_next-content-cms_sessions').countDocuments({_id:login.sessionToken}),0,'raw session token is not stored');
+  assert.equal(await inspect.db('bootstrap').collection('_next-content-cms_sessions').countDocuments({_id:sessionTokenHash(login.sessionToken)}),1);
+  await logoutLocalSession(authDatabase,login.sessionToken);assert.equal(await resolveLocalSession(authDatabase,login.sessionToken),null);
+  const denied=await Promise.all(Array.from({length:7},()=>loginWithLocalPassword(authDatabase,{email:user.email,password:'wrong-password',clientAddress:'192.0.2.13'}).then(()=>null,error=>error.code)));
+  assert.equal(denied.filter(code=>code==='AUTH_INVALID_CREDENTIALS').length,5,'only five concurrent password checks pass the shared rate limiter');
+  assert.equal(denied.filter(code=>code==='AUTH_RATE_LIMITED').length,2,JSON.stringify(denied));
+  await authDatabase.close();
+ } finally {await inspect.close();}
+ console.log('PASS: real MongoDB process, concurrent connection/close, ping, reconnect, sanitized failure');
+}finally{MongoClient.prototype.close=original;await db.close();await server.stop();}

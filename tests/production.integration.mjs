@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict';
+import {MongoMemoryServer} from 'mongodb-memory-server-core';
+import {defineConfig,getCMS,createRequestContext} from '../packages/core/dist/index.js';
+import {mongodbAdapter} from '../packages/db-mongodb/dist/index.js';
+const server=await MongoMemoryServer.create({binary:{version:'8.0.17'},instance:{launchTimeout:30000}});
+const database=mongodbAdapter({uri:server.getUri(),databaseName:'production_tests',reuse:false});
+const context=createRequestContext({identity:{id:'root',email:'root@example.test',role:'root',capabilities:['cms:admin']}});
+let changes=0;
+const config=defineConfig({database,plugins:[{name:'example',version:'1.0.0',apply:config=>({...config,collections:[{slug:'pages',drafts:true,access:{read:()=>true},fields:[{name:'title',type:'text',required:true},{name:'slug',type:'text',unique:true},{name:'computed',type:'text',readOnly:true}],hooks:{beforeChange:({data})=>({...data,computed:String(data.title).toUpperCase()}),afterChange:()=>{changes++;}}}]})}]});
+const cms=getCMS(config);
+try{
+ const first=await cms.create({collection:'pages',context,data:{title:'First',slug:'first'}});
+ assert.equal(first.computed,'FIRST');
+ await cms.publish({collection:'pages',id:first.id,context});
+ const edited=await cms.update({collection:'pages',id:first.id,context,data:{title:'Second',slug:'second'}});
+ await assert.rejects(cms.create({collection:'pages',context,data:{title:'Collision',slug:'first'}}),e=>e.code==='CONFLICT');
+ const versions=await cms.versions({collection:'pages',context,id:first.id});
+ assert.equal(versions[0]._revision,edited._revision);assert.equal(versions.at(-1).title,'First');
+ assert.ok(versions.every(doc=>!('_published'in doc)&&!('_unique'in doc)));
+ await assert.rejects(cms.versions({collection:'pages',id:first.id}),e=>e.code==='FORBIDDEN');
+ await assert.rejects(cms.restore({collection:'pages',context,id:first.id,revision:1,expectedRevision:1}),e=>e.code==='CONFLICT');
+ const restored=await cms.restore({collection:'pages',context,id:first.id,revision:1,expectedRevision:edited._revision});
+ assert.equal(restored.title,'First');assert.equal(restored._revision,edited._revision+1);assert.equal(restored.computed,'FIRST');
+ assert.equal((await cms.findByID({collection:'pages',id:first.id})).title,'First');
+ await database.migrateCollections(config.collections);await database.migrateCollections(config.collections);
+ assert.ok(changes>=4);
+ const evolved=getCMS(defineConfig({database,collections:[{slug:'pages',drafts:true,fields:[{name:'title',type:'text',required:true},{name:'slug',type:'text',unique:true}]}]}));
+ const replacement=await evolved.update({collection:'pages',id:first.id,context,data:{title:'Schema changed'},replace:true});assert.ok(!('computed'in replacement));assert.ok(!('slug'in replacement),'PUT removes omitted declared writable fields');
+ const raw=(await database.findDocuments({collection:'pages',where:{id:{equals:first.id}},limit:1,offset:0,sort:{id:1}})).docs[0];assert.equal(raw.computed,'FIRST','schema removal must not silently delete legacy stored data');
+ let recursion;const recursive=getCMS(defineConfig({database,collections:[{slug:'recursive',fields:[],hooks:{beforeChange:async({data,context})=>{await recursion.create({collection:'recursive',context,data});return data;}}}]}));recursion=recursive;
+ await assert.rejects(recursive.create({collection:'recursive',context,data:{}}),e=>e.code==='VALIDATION_ERROR');
+ console.log('PASS: versions, CAS restore, public/draft unique reservations, additive migration, plugins, hooks and recursion guard');
+}finally{await database.close();await server.stop();}

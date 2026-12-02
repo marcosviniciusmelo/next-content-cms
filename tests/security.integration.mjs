@@ -1,0 +1,38 @@
+import assert from 'node:assert/strict';
+import {mkdtemp,rm} from 'node:fs/promises';
+import os from 'node:os';import path from 'node:path';
+import {MongoMemoryServer} from 'mongodb-memory-server-core';
+import {hash} from '@node-rs/argon2';
+import {defineConfig,createRequestContext,getCMS} from '../packages/core/dist/index.js';
+import {loginWithLocalPassword,resolveLocalSession} from '../packages/core/dist/auth.js';
+import {requestPasswordReset,resetPassword,securityService,resolveAPIKey} from '../packages/core/dist/security.js';
+import {mediaService} from '../packages/core/dist/media.js';
+import {localStorage} from '../packages/storage-local/dist/index.js';
+import {mongodbAdapter} from '../packages/db-mongodb/dist/index.js';
+const server=await MongoMemoryServer.create({binary:{version:'8.0.17'},instance:{launchTimeout:30000}}),directory=await mkdtemp(path.join(os.tmpdir(),'ncc-media-'));
+const database=mongodbAdapter({uri:server.getUri(),databaseName:'security_tests',reuse:false});
+const password='original-private-passphrase';
+await database.bootstrapRoot({email:'root@example.test',passwordHash:await hash(password)});
+const context=createRequestContext({identity:{id:'root',email:'root@example.test',role:'root',capabilities:['cms:admin','cms:users']}});
+const config=defineConfig({database,auth:{local:{enabled:true}},media:{storage:localStorage({directory})},collections:[{slug:'posts',fields:[{name:'title',type:'text'}]}]});
+try{
+ const login=await loginWithLocalPassword(database,{email:'root@example.test',password,clientAddress:'test'});
+ let link;const recovery={baseURL:'https://cms.example.test/admin',sendResetLink:async(_email,url)=>{link=url;}};
+ await requestPasswordReset(database,'absent@example.test',recovery);assert.equal(link,undefined);
+ await requestPasswordReset(database,'root@example.test',recovery);const token=new URLSearchParams(new URL(link).hash.slice(1)).get('reset');assert.ok(token);assert.equal(new URL(link).search,'');
+ await resetPassword(database,token,'updated-private-passphrase');assert.equal(await resolveLocalSession(database,login.sessionToken),null);
+ await assert.rejects(resetPassword(database,token,'updated-private-passphrase'),e=>e.code==='VALIDATION_ERROR');
+ const updated=await loginWithLocalPassword(database,{email:'root@example.test',password:'updated-private-passphrase',clientAddress:'test'});assert.equal(updated.identity.id,'root');
+ const security=securityService(database,context),key=await security.createKey({userId:'root',collections:['posts'],operations:['read']});
+ const keyContext=await resolveAPIKey(database,key.token);assert.ok(keyContext);assert.ok(!keyContext.capabilities.includes('cms:users'));
+ const cms=getCMS(config);await cms.find({collection:'posts',context:keyContext});await assert.rejects(cms.create({collection:'posts',context:keyContext,data:{title:'Denied'}}),e=>e.code==='FORBIDDEN');
+ await security.revokeKey(key.id);assert.equal(await resolveAPIKey(database,key.token),null);
+ const media=mediaService(config,context);const png=Buffer.from('89504e470d0a1a0a0000000049454e44ae426082','hex');
+ const upload=await media.upload(png,'../../picture.png','Alt');assert.equal(upload.mime,'image/png');assert.deepEqual(Buffer.from((await media.read(upload.id)).bytes),png);
+ await assert.rejects(mediaService(config,createRequestContext()).read(upload.id),e=>e.code==='NOT_FOUND');
+ await assert.rejects(media.upload(Buffer.from('<script>bad</script>'),'file.png'),e=>e.code==='UNSUPPORTED_MEDIA_TYPE');
+ await assert.rejects(config.media.storage.read('../outside.png'));
+ await media.remove(upload.id);await assert.rejects(media.read(upload.id),e=>e.code==='NOT_FOUND');
+ assert.ok((await security.auditLog()).totalDocs>=4);
+ console.log('PASS: password reset/replay/revocation, scoped API keys, audit, persistent media, MIME signatures and storage traversal');
+}finally{await database.close();await server.stop();await rm(directory,{recursive:true,force:true});}

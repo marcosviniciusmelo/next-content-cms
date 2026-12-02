@@ -1,0 +1,21 @@
+{
+  "$schema": "https://unpkg.com/@changesets/config@3.1.2/schema.json",
+  "changelog": "@changesets/cli/changelog",
+  "commit": false,
+  "fixed": [
+    [
+      "@next-content-cms/core",
+      "@next-content-cms/admin",
+      "@next-content-cms/db-mongodb",
+      "@next-content-cms/next",
+      "@next-content-cms/storage-local",
+      "@next-content-cms/page-builder",
+      "@next-content-cms/cli"
+    ]
+  ],
+  "linked": [],
+  "access": "public",
+  "baseBranch": "main",
+  "updateInternalDependencies": "patch",
+  "ignore": []
+}

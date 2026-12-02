@@ -1,0 +1,28 @@
+'use client';
+import {useEffect,useRef,useState,type ReactNode,type FormEvent} from 'react';
+import {createPortal} from 'react-dom';
+import {Pencil,Trash2,X} from 'lucide-react';
+import type {AdminCollection,AdminField} from './schema.js';
+interface Item{id:string;title?:unknown;_revision?:number}
+export function BulkActions({theme,collection,selected,onClear,onBusy,onComplete,request,renderFields}:{theme?:'light'|'dark';collection:AdminCollection;selected:Item[];onClear:()=>void;onBusy:(busy:boolean)=>void;onComplete:(failed:string[])=>Promise<void>;request:(path:string,init?:RequestInit)=>Promise<any>;renderFields:(fields:AdminField[],values:Record<string,unknown>,setValues:(value:Record<string,unknown>)=>void)=>ReactNode}){
+ const [open,setOpen]=useState(false),[busy,setBusy]=useState(false),[chosen,setChosen]=useState<string[]>([]),[values,setValues]=useState<Record<string,unknown>>({}),[report,setReport]=useState(''),[failures,setFailures]=useState<string[]>([]),[progress,setProgress]=useState(0);
+ const panel=useRef<HTMLDialogElement>(null);
+ const available=collection.fields.filter(field=>!field.readOnly&&!field.unique&&!field.component&&!field.condition&&!['array','blocks','group','tabs','collapsible'].includes(field.type));
+ useEffect(()=>{if(!open)return;panel.current?.showModal();const previous=document.body.style.overflow;document.body.style.overflow='hidden';return()=>{document.body.style.overflow=previous;};},[open]);
+ async function run(kind:'update'|'delete'){
+  if(busy||!selected.length)return;
+  if(kind==='update'&&(!chosen.length||panel.current?.querySelector('.ncc-upload[data-uploading=true]')))return;
+  if(kind==='delete'&&!window.confirm(`Delete ${selected.length} selected ${collection.label} documents? This cannot be undone.`))return;
+  setBusy(true);onBusy(true);setProgress(0);setReport('');setFailures([]);const errors:string[]=[],failed:string[]=[];let succeeded=0;
+  try{for(const [index,item] of selected.entries()){
+   try{const revision=item._revision??(await request(`/${collection.slug}/${item.id}`))._revision;await request(`/${collection.slug}/${item.id}`,{method:kind==='delete'?'DELETE':'PATCH',headers:{'If-Match':String(revision)},...(kind==='update'?{body:JSON.stringify(Object.fromEntries(chosen.map(key=>[key,values[key]??null])))}:{})});succeeded++;}
+   catch(error){failed.push(item.id);errors.push(`${String(item.title??item.id)}: ${error instanceof Error?error.message:'Request failed'}`);}setProgress(index+1);
+  }setReport(`${kind==='delete'?'Deleted':'Updated'} ${succeeded} of ${selected.length} documents.${failed.length?` ${failed.length} failed; successful changes were kept.`:''}`);setFailures(errors);await onComplete(failed);if(!failed.length)setOpen(false);
+  }finally{setBusy(false);onBusy(false);}
+ }
+ function selectField(field:AdminField,checked:boolean){setChosen(old=>checked?[...old,field.name]:old.filter(key=>key!==field.name));if(checked)setValues(old=>({...old,[field.name]:field.defaultValue??(['boolean','checkbox'].includes(field.type)?false:['multiSelect','richText'].includes(field.type)||field.hasMany?[]:null)}));}
+ function submit(event:FormEvent){event.preventDefault();void run('update');}
+ return <>{report&&<div className="ncc-bulk-result" role={failures.length?'alert':'status'}><p>{report}</p>{failures.length>0&&<ul>{failures.map((failure,index)=><li key={index}>{failure}</li>)}</ul>}</div>}{selected.length>0&&<div className="ncc-bulk-bar"><strong>{selected.length} selected</strong><span>Current page</span><div>{collection.permissions.update&&available.length>0&&<button type="button" disabled={busy} onClick={()=>{setChosen([]);setValues({});setOpen(true);}}><Pencil size={14}/>Edit selected</button>}{collection.permissions.delete&&<button type="button" disabled={busy} onClick={()=>void run('delete')}><Trash2 size={14}/>Delete selected</button>}<button type="button" disabled={busy} onClick={onClear}>Clear</button></div>{busy&&<small role="status">Processing {progress} of {selected.length}…</small>}</div>}
+ {open&&createPortal(<dialog data-theme={theme} ref={panel} className="ncc-admin ncc-bulk-dialog" aria-labelledby="ncc-bulk-title" onCancel={event=>{if(busy)event.preventDefault();else setOpen(false);}}><form onSubmit={submit}><header><div><p className="ncc-eyebrow">Bulk edit</p><h2 id="ncc-bulk-title">Edit {selected.length} documents</h2></div><button type="button" aria-label="Close bulk editor" disabled={busy} onClick={()=>setOpen(false)}><X size={18}/></button></header><p>Only checked fields are changed. Empty values clear optional fields. Each document keeps its own access rules and revision check. Unique, conditional and structural fields are excluded.</p><fieldset disabled={busy} className="ncc-bulk-choices"><legend>Choose fields to update</legend>{available.map(field=><label key={field.name}><input type="checkbox" checked={chosen.includes(field.name)} onChange={event=>selectField(field,event.target.checked)}/>{field.label}</label>)}</fieldset><fieldset disabled={busy} className="ncc-bulk-values">{renderFields(available.filter(field=>chosen.includes(field.name)),values,setValues)}</fieldset>{failures.length>0&&<div role="alert"><p>{report}</p><ul>{failures.map((failure,index)=><li key={index}>{failure}</li>)}</ul></div>}<footer><button type="button" disabled={busy} onClick={()=>setOpen(false)}>Cancel</button><button type="submit" className="ncc-button-primary" disabled={busy||!chosen.length}>{busy?`Updating ${progress} of ${selected.length}…`:failures.length?'Retry failed documents':'Apply changes'}</button></footer></form></dialog>,document.body)}
+ </>;
+}

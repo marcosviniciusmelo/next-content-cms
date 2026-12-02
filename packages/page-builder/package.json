@@ -1,0 +1,63 @@
+{
+  "name": "@next-content-cms/page-builder",
+  "version": "0.4.45",
+  "type": "module",
+  "files": [
+    "dist",
+    "styles.css"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./renderer": {
+      "types": "./dist/renderer.d.ts",
+      "import": "./dist/renderer.js"
+    },
+    "./editor": {
+      "types": "./dist/editor.d.ts",
+      "import": "./dist/editor.js"
+    },
+    "./styles.css": "./styles.css"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node scripts/copy-assets.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@next-content-cms/core": "workspace:*",
+    "lucide-react": "1.65.0",
+    "sanitize-html": "^2.18.2",
+    "zod": "^4.6.7",
+    "zustand": "^5.1.0"
+  },
+  "peerDependencies": {
+    "react": "~19.3.1",
+    "react-dom": "~19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.3.0",
+    "@types/sanitize-html": "^2.16.2",
+    "react": "19.3.1"
+  },
+  "license": "MIT",
+  "description": "Visual page editor and separate public renderer for Next Content CMS.",
+  "keywords": [
+    "cms",
+    "nextjs",
+    "react",
+    "typescript",
+    "headless-cms"
+  ],
+  "engines": {
+    "node": ">=22.23.4"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts"
+}

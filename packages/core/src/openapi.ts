@@ -1,0 +1,42 @@
+import type {FieldDefinition,NormalizedConfig} from './types.js';
+import {createHash} from 'node:crypto';
+export function generateOpenAPI(config:NormalizedConfig){
+ const objectSchema=(fields:readonly FieldDefinition[],partial=false):Record<string,unknown>=>({type:'object',properties:Object.fromEntries(fields.filter(f=>!f.readOnly).map(f=>[f.name,fieldSchema(f,partial)])),required:partial?[]:fields.filter(f=>f.required&&!f.readOnly&&f.defaultValue===undefined).map(f=>f.name),additionalProperties:false});
+ const fieldSchema=(field:FieldDefinition,partial=false):Record<string,unknown>=>{
+  const schema=fieldValueSchema(field,partial);
+  return {...(field.mimeTypes?{'x-mime-types':field.mimeTypes}:{}),...(!field.required?{anyOf:[schema,{type:'null'},{const:''}]}:schema),...(field.defaultValue!==undefined?{default:field.defaultValue}:{})};
+ };
+ const fieldValueSchema=(field:FieldDefinition,partial=false):Record<string,unknown>=>{
+  if(['relationship','media','file'].includes(field.type)&&field.hasMany)return {type:'array',maxItems:100,...(field.required?{minItems:1}:{}),uniqueItems:true,items:{type:'string',pattern:'^[a-zA-Z0-9_-]{1,100}$'}};
+  if(['group','tabs','collapsible'].includes(field.type))return objectSchema(field.fields??[],partial);
+  if(['json','custom'].includes(field.type))return {};
+  if(field.type==='richText')return {type:'array',maxItems:500,items:{type:'object',required:['type','children'],additionalProperties:false,properties:{type:{enum:['paragraph','heading','listItem','quote','code']},level:{type:'integer',minimum:1,maximum:6},align:{enum:['left','center','right','justify']},list:{enum:['bullet','ordered']},indent:{type:'integer',minimum:0,maximum:6},children:{type:'array',maxItems:1000,items:{type:'object',required:['text'],additionalProperties:false,properties:{text:{type:'string',maxLength:100000},bold:{type:'boolean'},italic:{type:'boolean'},underline:{type:'boolean'},strike:{type:'boolean'},code:{type:'boolean'},link:{type:'string',maxLength:2000}}}}}}};
+  if(field.type==='blocks')return {type:'array',maxItems:200,items:{oneOf:(field.blocks??[]).map(block=>{const schema=objectSchema(block.fields);return {...schema,properties:{...(schema.properties as Record<string,unknown>),blockType:{const:block.slug}},required:['blockType',...(schema.required as string[])]};})}};
+  if(field.type==='multiSelect')return {type:'array',items:{type:'string',enum:field.options}};
+  if(field.type==='array')return {type:'array',maxItems:200,items:objectSchema(field.fields??[])};
+  if(['boolean','checkbox'].includes(field.type))return {type:'boolean'};
+  if(field.type==='number')return {type:'number'};
+  return {type:'string',...(['select','radio'].includes(field.type)?{enum:field.options}:{}),...(field.type==='date'?{format:'date-time'}:{})};
+ };
+ const paths:Record<string,unknown>={},schemas:Record<string,unknown>={};
+ for(const collection of config.collections){
+  const fields=collection.fields??[],slug=collection.slug,root=`${config.api.prefix}/${slug}`;
+  schemas[slug]=objectSchema(fields);schemas[`${slug}.Patch`]=objectSchema(fields,true);
+  // Read schemas allow field-policy omissions, null optional values and expanded relationships.
+  schemas[`${slug}.Document`]={type:'object',properties:{...Object.fromEntries(fields.map(f=>[f.name,{description:`${f.type}${f.relationTo?` → ${f.relationTo}`:''}`} ])),id:{type:'string'},createdAt:{type:'string',format:'date-time'},updatedAt:{type:'string',format:'date-time'},createdBy:{type:['string','null']},_status:{enum:['draft','published']},_revision:{type:'integer',minimum:1}},additionalProperties:false};
+  const document={$ref:`#/components/schemas/${slug}.Document`};
+  const response=(schema:Record<string,unknown>)=>({description:'Success',content:{'application/json':{schema}},headers:{'X-Request-ID':{schema:{type:'string'}},'Cache-Control':{schema:{const:'no-store'}}}});
+  const errors=Object.fromEntries(Object.entries({'400':'Validation error','401':'Invalid API key','403':'Access denied or invalid Origin','404':'Resource not found','405':'Method not allowed','409':'Duplicate value or revision conflict','413':'Body exceeds 1 MB','415':'Use application/json','500':'Request failed','503':'Storage unavailable'}).map(([code,description])=>[code,{description,content:{'application/json':{schema:{$ref:'#/components/schemas/CMSError'}}}}]));
+  const operation=(name:string,summary:string,schema:Record<string,unknown>=document,body?:Record<string,unknown>,status='200')=>({operationId:`${slug}_${name}`,tags:[slug],summary,description:'Collection and field policies apply. Anonymous reads require an explicit read policy and expose published content only. Cookie writes require a matching Origin. Scoped Bearer keys work on collection routes.',security:[{session:[]},{apiKey:[]},{}],responses:{...errors,[status]:response(schema)},...(body?{requestBody:{required:true,content:{'application/json':{schema:body}}}}:{})});
+  const view=[{name:'select',in:'query',description:'Comma-separated readable top-level fields; id is always included. Maximum 100.',schema:{type:'string'}},{name:'depth',in:'query',schema:{type:'integer',minimum:0,maximum:2,default:0}}];
+  const revision={name:'If-Match',in:'header',description:'Optional unquoted numeric _revision. A stale value returns 409.',schema:{type:'string',pattern:'^[0-9]+$'}};
+  const id=[{name:'id',in:'path',required:true,schema:{type:'string',pattern:'^[a-zA-Z0-9_-]{1,100}$'}}];
+  paths[root]={get:{...operation('find','List documents',{type:'object',properties:{docs:{type:'array',items:document},totalDocs:{type:'integer'},page:{type:'integer'},limit:{type:'integer'},totalPages:{type:'integer'}}}),parameters:[{name:'page',in:'query',schema:{type:'integer',default:1,minimum:1,maximum:10000}},{name:'limit',in:'query',schema:{type:'integer',default:20,minimum:1,maximum:100}},{name:'sort',in:'query',description:'One readable field; prefix with - for descending.',schema:{type:'string',default:'-updatedAt'}},{name:'where',in:'query',description:'JSON-encoded filter: equals, not_equals, contains, in, greater_than, less_than. Combine with and/or arrays. Depth ≤8; complexity ≤200.',schema:{type:'string'},example:'{"title":{"contains":"Home"}}'},...view]},post:operation('create','Create a document',document,{$ref:`#/components/schemas/${slug}`},'201')};
+  paths[`${root}/{id}`]={parameters:id,get:{...operation('findByID','Read a document'),parameters:view},patch:{...operation('update','Update supplied fields; retain omitted fields',document,{$ref:`#/components/schemas/${slug}.Patch`}),parameters:[revision]},put:{...operation('replace','Replace writable fields; omitted optional fields reset or are removed',document,{$ref:`#/components/schemas/${slug}`}),parameters:[revision]},delete:{...operation('delete','Delete and return the document'),parameters:[revision]}};
+  paths[`${root}/{id}/versions`]={parameters:id,get:operation('versions','Read current and up to 50 archived versions; requires update access',{type:'object',properties:{docs:{type:'array',items:document}}})};
+  paths[`${root}/{id}/restore`]={parameters:id,post:operation('restore','Restore an archived version as a new revision; requires update access',document,{type:'object',required:['revision','expectedRevision'],properties:{revision:{type:'integer',minimum:1},expectedRevision:{type:'integer',minimum:1}}})};
+  paths[`${root}/{id}/publish`]={parameters:id,post:{...operation('publish','Publish or unpublish; requires publish access',document,{type:'object',properties:{published:{type:'boolean',default:true}}}),parameters:[revision]}};
+ }
+ schemas.CMSError={type:'object',required:['error'],properties:{error:{type:'object',required:['code','message','requestId'],properties:{code:{type:'string'},message:{type:'string'},requestId:{type:'string'}}}}};
+ return {openapi:'3.1.0',info:{title:'Next Content CMS collection API',version:'0.4.35',description:'Generated collection contracts. Schemas do not grant access; custom validators, hooks and policies may further restrict data. See the admin API reference for system routes.'},tags:config.collections.map(c=>({name:c.slug,description:c.label??c.slug})),paths,components:{schemas,securitySchemes:{session:{type:'apiKey',in:'cookie',name:'next-content-cms_'+createHash('sha256').update(config.admin.path+config.api.prefix).digest('hex').slice(0,12)},apiKey:{type:'http',scheme:'bearer'}}}};
+}

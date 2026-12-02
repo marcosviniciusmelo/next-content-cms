@@ -1,0 +1,41 @@
+{
+  "name": "@next-content-cms/cli",
+  "version": "0.4.45",
+  "type": "module",
+  "files": [
+    "src"
+  ],
+  "bin": {
+    "next-content-cms": "./src/index.mjs"
+  },
+  "exports": {
+    ".": "./src/installer.mjs"
+  },
+  "scripts": {
+    "build": "node src/check.mjs"
+  },
+  "dependencies": {
+    "semver": "^7.7.0",
+    "@next-content-cms/db-mongodb": "workspace:*",
+    "@inquirer/prompts": "^8.8.0",
+    "@node-rs/argon2": "^2.2.2",
+    "jiti": "^2.7.0",
+    "@next-content-cms/core": "workspace:*"
+  },
+  "engines": {
+    "node": ">=22.23.4"
+  },
+  "license": "MIT",
+  "description": "Install, diagnose and maintain Next Content CMS integrations in existing Next.js apps.",
+  "keywords": [
+    "cms",
+    "nextjs",
+    "react",
+    "typescript",
+    "headless-cms"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  }
+}

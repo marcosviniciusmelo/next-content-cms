@@ -1,0 +1,2 @@
+import {defineConfig} from '@playwright/test';
+export default defineConfig({testDir:'./tests',testMatch:'ui.spec.mjs',workers:1,timeout:120_000,expect:{timeout:20_000},reporter:[['list'],['html',{outputFolder:'.artifacts/playwright-report',open:'never'}]],outputDir:'.artifacts/playwright-results',use:{actionTimeout:20000,navigationTimeout:60000,browserName:'chromium',headless:true,trace:'retain-on-failure',screenshot:'only-on-failure'}});

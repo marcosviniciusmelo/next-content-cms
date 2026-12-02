@@ -1,0 +1,28 @@
+{
+  "name": "@next-content-cms/playground",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "next build",
+    "dev": "next dev",
+    "typecheck": "next typegen && tsc --noEmit"
+  },
+  "dependencies": {
+    "@next-content-cms/core": "workspace:*",
+    "@next-content-cms/next": "workspace:*",
+    "@next-content-cms/admin": "workspace:*",
+    "@next-content-cms/db-mongodb": "workspace:*",
+    "@next-content-cms/page-builder": "workspace:*",
+    "@next-content-cms/storage-local": "workspace:*",
+    "next": "16.4.6",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "server-only": "0.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "^5.9.0"
+  }
+}
