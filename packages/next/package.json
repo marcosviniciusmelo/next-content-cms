@@ -52,5 +52,14 @@
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/marcosviniciusmelo/next-content-cms.git",
+    "directory": "packages/next"
+  },
+  "homepage": "https://github.com/marcosviniciusmelo/next-content-cms#readme",
+  "bugs": {
+    "url": "https://github.com/marcosviniciusmelo/next-content-cms/issues"
   }
 }

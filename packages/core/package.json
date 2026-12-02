@@ -84,5 +84,14 @@
     "registry": "https://registry.npmjs.org/"
   },
   "main": "./dist/index.js",
-  "types": "./dist/index.d.ts"
+  "types": "./dist/index.d.ts",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/marcosviniciusmelo/next-content-cms.git",
+    "directory": "packages/core"
+  },
+  "homepage": "https://github.com/marcosviniciusmelo/next-content-cms#readme",
+  "bugs": {
+    "url": "https://github.com/marcosviniciusmelo/next-content-cms/issues"
+  }
 }

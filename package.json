@@ -40,5 +40,13 @@
     "typescript": "^5.9.0"
   },
   "description": "Next Content CMS monorepo — reusable CMS packages for Next.js App Router applications.",
-  "license": "MIT"
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/marcosviniciusmelo/next-content-cms.git"
+  },
+  "homepage": "https://github.com/marcosviniciusmelo/next-content-cms#readme",
+  "bugs": {
+    "url": "https://github.com/marcosviniciusmelo/next-content-cms/issues"
+  }
 }
